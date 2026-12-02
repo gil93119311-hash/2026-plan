@@ -159,6 +159,7 @@
       else { const d = new Date(Y, M - 1 + v, 1); ui.month = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
       renderDiary();
     });
+    $$('[data-manual]').forEach((b) => b.onclick = () => openManual('expense'));
     $$('[data-day]').forEach((b) => b.onclick = () => { ui.sel = b.dataset.day; if (!ui.sel.startsWith(ui.month)) ui.month = ui.sel.slice(0, 7); renderDiary(); });
     bindEntryClicks();
   }
@@ -174,7 +175,8 @@
     ].sort((a, b) => a.time.localeCompare(b.time));
     return `<div class="diary-head"><div class="diary-date">${d.getMonth() + 1}월 ${d.getDate()}일<small>${DOW[d.getDay()]}요일${ds === today() ? ' · 오늘' : ''}</small></div>
       <div class="diary-total">이날 지출<b class="num">${won(exp)}</b></div></div>
-      ${rows.length ? rows.map((r) => r.html).join('') : `<div class="empty">아직 기록이 없어요.<br>아래 <b>🎤 버튼</b>을 누르고 말해 보세요.</div>`}`;
+      ${rows.length ? rows.map((r) => r.html).join('') : `<div class="empty">아직 기록이 없어요.<br><b>🎤</b>로 말하거나 <b>✏️</b>로 직접 입력하세요.</div>`}
+      <button class="btn small add-day" data-manual>✏️ 이날 손으로 추가</button>`;
   }
   function cardTag(id) { const c = cardById(id); return c ? `<span class="tag"><i class="sw" style="background:${esc(c.color)}"></i>${esc(c.name)}</span>` : ''; }
   function entryRow(e) {
@@ -407,8 +409,9 @@
     const isS = it.type === 'schedule';
     return `<div class="type-seg">${types.map(([v, n]) => `<button type="button" data-v="${v}" class="${it.type === v ? 'on' : ''}">${n}</button>`).join('')}</div>
       <div class="form-grid" style="margin-top:8px">
-        <label class="full">금액<input type="number" inputmode="numeric" name="amount" value="${it.amount || ''}" placeholder="0"></label>
-        <label class="full">내용<input type="text" name="title" value="${esc(it.title)}"></label>
+        <label class="full">금액 <span class="amt-read num" data-amtread>${it.amount ? won(it.amount) : ''}</span><input type="number" inputmode="numeric" name="amount" value="${it.amount || ''}" placeholder="0"></label>
+        <div class="full quick-amt">${[[1000, '+1천'], [5000, '+5천'], [10000, '+1만'], [50000, '+5만'], [100000, '+10만'], [1000000, '+100만']].map(([v, n]) => `<button type="button" class="chip" data-add="${v}">${n}</button>`).join('')}<button type="button" class="chip ghost" data-add="0">지우기</button></div>
+        <label class="full">내용<input type="text" name="title" value="${esc(it.title)}" placeholder="예) 김치찌개, 택시, 관리비"></label>
         ${isS ? `<label>매달 며칠<select name="day">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${(it.recurring?.day || 1) === i + 1 ? 'selected' : ''}>${i === 30 ? '31일(말일)' : i + 1 + '일'}</option>`).join('')}</select></label>
                 <label>종류<select name="kind">${kindOptions(it.recurring?.kind || 'etc')}</select></label>`
               : `<label>날짜<input type="date" name="date" value="${it.date}"></label><label>시간<input type="time" name="time" value="${it.time}"></label>`}
@@ -417,6 +420,19 @@
       </div>`;
   }
   function bindTypeSeg(root, it, rerender) {
+    const amt = root.querySelector('[name=amount]'), read = root.querySelector('[data-amtread]');
+    const showAmt = () => { if (read) read.textContent = +amt.value ? won(+amt.value) : ''; };
+    if (amt) amt.addEventListener('input', showAmt);
+    $$('[data-add]', root).forEach((b) => b.onclick = () => { const v = +b.dataset.add; amt.value = v ? (Math.round(+amt.value || 0) + v) : ''; showAmt(); });
+    const title = root.querySelector('[name=title]'), cat = root.querySelector('[name=category]');
+    if (title && cat) {
+      cat.addEventListener('change', () => { cat.dataset.touched = '1'; });
+      title.addEventListener('input', () => {
+        if (cat.dataset.touched || it.type === 'income') return;
+        const c = P.parseOne(title.value, { cards: S.cards }).category;
+        if (c && c !== '기타' && c !== '수입') cat.value = c;
+      });
+    }
     $$('.type-seg button', root).forEach((b) => b.onclick = () => { readForm(root, it); it.type = b.dataset.v; if (it.type === 'schedule' && !it.recurring) it.recurring = { day: parseD(it.date).getDate(), kind: 'etc' }; if (it.type === 'income') it.category = '수입'; rerender(); });
   }
   function readForm(root, it) {
@@ -435,6 +451,14 @@
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   let parsedItems = [];
   $('#micFab').onclick = openVoice;
+  function openManual(type) {
+    const n = new Date();
+    const date = ui.tab === 'diary' && ui.sel ? ui.sel : ymd(n);
+    openEntryEditor({ id: null, type: type || 'expense', amount: 0, date, time: date === ymd(n) ? P.hm(n) : '12:00', cardId: S.settings.defaultCardId, category: '기타', title: '' });
+    setTimeout(() => { const a = $('#ef [name=amount]'); if (a) a.focus(); }, 250);
+  }
+  $('#penFab').onclick = () => openManual('expense');
+  $('#toManual').onclick = () => { closeSheets(); openManual('expense'); };
   function openVoice() {
     showSheet('#voiceSheet');
     parsedItems = []; renderParsed();
@@ -561,7 +585,7 @@
     const it = { ...e };
     const card = $('#editCard');
     const draw = () => {
-      card.innerHTML = `<div class="sheet-head"><strong>${e.id ? '기록 수정' : '지출할 것 추가'}</strong><button class="x" data-close>✕</button></div>
+      card.innerHTML = `<div class="sheet-head"><strong>${e.id ? '기록 수정' : '✏️ 손으로 입력'}</strong><button class="x" data-close>✕</button></div>
         <div id="ef">${itemForm(it, false)}</div>
         ${e.memo ? `<p class="note">🎤 “${esc(e.memo)}”</p>` : ''}
         <div class="sheet-actions">${e.id ? '<button class="btn danger" id="delE">삭제</button>' : ''}${it.type === 'planned' && e.id ? '<button class="btn" id="doneE">지출 완료</button>' : ''}<button class="btn primary" id="saveE">저장</button></div>`;
